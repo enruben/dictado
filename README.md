@@ -6,6 +6,8 @@ Tap a text field, tap the bubble, and speak. The words appear where the cursor i
 runs entirely on the device with [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR). The app
 has no network permission, so audio and text never leave the phone.
 
+**[Download the latest APK](https://github.com/enruben/dictado/releases/latest)** (arm64, Android 10+)
+
 ---
 
 ## Features
@@ -81,9 +83,15 @@ The release APK is signed with the debug key, so it installs directly.
 
 ## Install and set up
 
+Download `dictado-<version>.apk` from the [latest release](https://github.com/enruben/dictado/releases/latest)
+and open it on the phone, or install your own build:
+
 ```sh
 adb install -r app/build/outputs/apk/release/app-release.apk
 ```
+
+Android 13 and later may block the accessibility switch for apps installed from a browser. If the switch
+is greyed out, open *Settings > Apps > Dictado*, tap the three-dot menu, and choose *Allow restricted settings*.
 
 Then open **Dictado** on the phone (the interface is in Spanish):
 
