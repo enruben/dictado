@@ -79,7 +79,28 @@ The build does two extra steps on its own:
 2. It downloads the model files from Hugging Face at a pinned revision. It checks their SHA-256 and
    unpacks them into the APK assets. This happens only once.
 
-The release APK is signed with the debug key, so it installs directly.
+### Signing
+
+Release builds use your own key when these Gradle properties are set outside the repository, for example
+in `~/.gradle/gradle.properties`:
+
+```properties
+dictado.storeFile=/path/to/release.jks
+dictado.storePassword=...
+dictado.keyAlias=...
+dictado.keyPassword=...
+```
+
+Without them, the release APK is signed with your local debug key, so it still installs.
+
+The APKs on the [releases page](https://github.com/enruben/dictado/releases) are signed with the Dictado
+release key. Its certificate SHA-256 fingerprint is:
+
+```
+30:F4:4A:AB:F9:53:58:1C:7F:73:8E:42:23:0C:3A:FB:DA:0D:40:AE:F9:2F:BE:A7:32:6F:CA:ED:9E:33:34:5D
+```
+
+Check it with `apksigner verify --print-certs dictado-<version>.apk`.
 
 ## Install and set up
 

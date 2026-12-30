@@ -98,11 +98,25 @@ android {
         }
     }
 
+    // Release key: from Gradle properties outside the repo (e.g. ~/.gradle/gradle.properties):
+    //   dictado.storeFile, dictado.storePassword, dictado.keyAlias, dictado.keyPassword
+    // Without them, release builds are signed with the debug key so they still install.
+    val releaseKey = providers.gradleProperty("dictado.storeFile").orNull
+    signingConfigs {
+        if (releaseKey != null) {
+            create("release") {
+                storeFile = file(releaseKey)
+                storePassword = providers.gradleProperty("dictado.storePassword").get()
+                keyAlias = providers.gradleProperty("dictado.keyAlias").get()
+                keyPassword = providers.gradleProperty("dictado.keyPassword").get()
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Signed with the debug key so `assembleRelease` installs out of the box.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 
