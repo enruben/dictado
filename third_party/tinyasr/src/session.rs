@@ -4,7 +4,7 @@
 //! frozen sentence) is re-decoded with full context at every short pause and every 0.32 s of new audio (less often on a
 //! slow device), with left context before it. Speech / silence: Silero VAD. A sentence ends when the model's
 //! end-of-turn head says the speaker has finished (read at 0.24 s of silence, from a second pass over the turn; a "no"
-//! again at 0.48 s), after 3 s of silence anyway, or when the re-decode writes . ? ! and the next sentence has already
+//! again at 0.48 s), after 1.6 s of silence anyway (Dictado change; upstream: 3 s), or when the re-decode writes . ? ! and the next sentence has already
 //! started; `finish` freezes everything (the last sentence's end: see `close_last`). The language is fixed for the
 //! session: to change it, start another one.
 
@@ -25,6 +25,9 @@ pub(crate) const SR: i64 = 16000;
 pub(crate) const FR: i64 = 640;
 /// Left context of every re-decode.
 const CTX: i64 = 4 * SR;
+/// Frames of quiet after which a sentence ends whatever the end-of-turn head says (1.6 s). Dictado change: upstream
+/// uses 75 frames (3 s) when the model has the head, so a dictated sentence waited 3 s when the head said "not done".
+const SILENCE_END: i64 = 40;
 /// Frames of quiet that count as a pause (0.32 s).
 const PAUSE: i64 = 8;
 /// Silence the end-of-turn head is asked after (0.24 s).
@@ -548,7 +551,7 @@ impl<'m> Session<'m> {
         // end of utterance: the end-of-turn head at 0.24 s of silence (it was trained on 0-0.5 s of silence after the
         // speech), from a second pass over the turn so far (<= 30 s); ended at P > 0.5, frozen at 0.48 s of silence so
         // the re-decode hears the word's end (speech before that cancels it); a "no" is asked again at 0.48 s; or
-        // after 3 s of silence anyway (without the head: 1.6 s)
+        // after SILENCE_END of silence anyway (Dictado: 1.6 s, with or without the head; upstream waits 3 s with it)
         if voiced {
             self.spoke = true;
             self.eou = false;
@@ -593,7 +596,7 @@ impl<'m> Session<'m> {
                 if end {
                     self.end_sentence();
                 }
-            } else if q == if head { 75 } else { 40 } {
+            } else if q == SILENCE_END {
                 self.end_sentence();
             }
             self.quiet = q - 1;

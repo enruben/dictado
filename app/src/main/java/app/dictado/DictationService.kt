@@ -52,8 +52,7 @@ class DictationService : AccessibilityService() {
     @Volatile private var recording = false
     private var session = 0L
     private var target: AccessibilityNodeInfo? = null
-    /** True after the first text of this dictation went in: later pieces need a space before them. */
-    private var insertedThisRun = false
+    private var live: LiveText? = null
 
     private val hideRunnable = Runnable { setShown(false) }
 
@@ -231,7 +230,7 @@ class DictationService : AccessibilityService() {
 
     private fun start() {
         target = focusedEditable()
-        insertedThisRun = false
+        live = LiveText(FieldEditor())
         if (target == null && inputConnection() == null) { showPill("Toca primero un campo de texto"); main.postDelayed({ if (state == State.IDLE) showPill("") }, 1500); return }
         setState(State.LOADING)
         if (Asr.models == 0L) showPill("Cargando modelo…")
@@ -286,7 +285,7 @@ class DictationService : AccessibilityService() {
             }
             rec.stop(); rec.release()
             Asr.thread.execute {
-                handle(Asr.nativeFinish(s))
+                handle(Asr.nativeFinish(s), final = true)
                 Asr.nativeSessionFree(s)
                 main.post { setState(State.IDLE) }
             }
@@ -310,9 +309,8 @@ class DictationService : AccessibilityService() {
     }
 
     /** Called on the tinyasr thread with a JSON array of events. */
-    private fun handle(json: String?) {
-        if (json.isNullOrEmpty() || json == "[]") return
-        val events = JSONArray(json)
+    private fun handle(json: String?, final: Boolean = false) {
+        val events = if (json.isNullOrEmpty()) JSONArray() else JSONArray(json)
         val committed = StringBuilder()
         var partial: String? = null
         for (i in 0 until events.length()) {
@@ -322,10 +320,10 @@ class DictationService : AccessibilityService() {
                 "partial" -> partial = (joinWords(ev.getJSONArray("open"), true) + joinWords(ev.getJSONArray("tail"), false)).trim()
             }
         }
-        main.post {
-            if (committed.isNotEmpty()) insert(committed.toString().trim())
-            if (partial != null && state == State.RECORDING) showPill(partial!!)
-        }
+        val c = committed.toString().trim()
+        // After a commit without a new partial, nothing provisional is left. At the end, nothing at all.
+        val p = if (final) "" else partial ?: if (c.isNotEmpty()) "" else return
+        main.post { write(c, p) }
     }
 
     private fun joinWords(words: JSONArray, first: Boolean): String {
@@ -341,43 +339,67 @@ class DictationService : AccessibilityService() {
 
     // ---------- Text insertion ----------
 
-    private fun insert(text: String) {
-        if (text.isEmpty()) return
-        // Preferred: type through the input connection, like the keyboard does.
-        val ic = inputConnection()
-        if (ic != null) {
-            val before = ic.getSurroundingText(1, 0, 0)?.text
-            val needSpace = if (before != null) before.isNotEmpty() && !before.last().isWhitespace() else insertedThisRun
-            ic.commitText(if (needSpace) " $text" else text, 1, null)
-            insertedThisRun = true
+    private fun write(committed: String, partial: String) {
+        if (inputConnection() == null && editableTarget() == null) {
+            // Nowhere to type: show the words above the bubble instead.
+            if (state == State.RECORDING) showPill(listOf(committed, partial).filter { it.isNotEmpty() }.joinToString(" "))
             return
         }
-        val node = target?.takeIf { it.refresh() } ?: focusedEditable() ?: run { showPill(text); return }
-        target = node
-        val hint = node.isShowingHintText
-        val cur = if (hint) "" else (node.text?.toString() ?: "")
-        var selStart = node.textSelectionStart
-        var selEnd = node.textSelectionEnd
-        if (selStart < 0 || selStart > cur.length) { selStart = cur.length; selEnd = cur.length }
-        if (selEnd < selStart) selEnd = selStart.also { selStart = selEnd }
-        val before = cur.substring(0, selStart)
-        val after = cur.substring(selEnd.coerceAtMost(cur.length))
-        val sep = if (before.isNotEmpty() && !before.last().isWhitespace()) " " else ""
-        val piece = sep + text
-        insertedThisRun = true
-        val args = Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, before + piece + after)
+        live?.update(committed, partial)
+    }
+
+    private fun editableTarget(): AccessibilityNodeInfo? =
+        (target?.takeIf { it.refresh() } ?: focusedEditable())?.also { target = it }
+
+    /**
+     * Writes into the focused editor. Preferred: the accessibility input method (Android 13+), which types like the
+     * keyboard and also works in terminals and custom views. Otherwise the focused node: ACTION_SET_TEXT, or a
+     * clipboard paste when the field refuses that.
+     */
+    private inner class FieldEditor : LiveText.Editor {
+        override fun textBeforeCursor(): CharSequence? {
+            inputConnection()?.let { ic ->
+                val st = ic.getSurroundingText(1, 0, 0) ?: return null
+                return st.text.subSequence(0, st.selectionStart.coerceIn(0, st.text.length))
+            }
+            val (cur, start, _) = nodeState() ?: return null
+            return cur.substring(0, start)
         }
-        if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
-            val pos = before.length + piece.length
-            node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
-                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, pos)
-                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, pos)
-            })
-        } else {
+
+        override fun replace(delete: Int, insert: String): Boolean {
+            inputConnection()?.let { ic ->
+                if (delete > 0) ic.deleteSurroundingText(delete, 0)
+                if (insert.isNotEmpty()) ic.commitText(insert, 1, null)
+                return true
+            }
+            val node = editableTarget() ?: return false
+            val (cur, selStart, selEnd) = nodeState() ?: return false
+            val from = (selStart - delete).coerceAtLeast(0)
+            val text = cur.substring(0, from) + insert + cur.substring(selEnd)
+            val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
+            if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                val pos = from + insert.length
+                node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
+                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, pos)
+                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, pos)
+                })
+                return true
+            }
+            if (delete > 0) return false
             val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("dictado", piece))
-            node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+            cm.setPrimaryClip(ClipData.newPlainText("dictado", insert))
+            return node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        }
+
+        /** Text of the focused node and its selection, with the hint text treated as empty. */
+        private fun nodeState(): Triple<String, Int, Int>? {
+            val node = editableTarget() ?: return null
+            val cur = if (node.isShowingHintText) "" else (node.text?.toString() ?: "")
+            var a = node.textSelectionStart
+            var b = node.textSelectionEnd
+            if (a < 0 || a > cur.length) { a = cur.length; b = cur.length }
+            if (b < a) b = a.also { a = b }
+            return Triple(cur, a, b.coerceAtMost(cur.length))
         }
     }
 

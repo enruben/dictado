@@ -12,8 +12,8 @@ has no network permission, so audio and text never leave the phone.
 
 - **Works everywhere.** Chats, browsers, notes, email, and terminal apps that take keyboard input.
 - **Fully offline.** No account, no server, no `INTERNET` permission.
-- **Streaming.** A live preview shows the open sentence while you speak. Finished sentences go in
-  as soon as you pause.
+- **Live text in the field.** Words appear in the text field while you speak. The provisional part
+  is corrected in place as the model hears more, and becomes final at each pause.
 - **Punctuation and capitalization** come from the model. You do not need to dictate them.
 - **Minimal.** One bubble, one tap to start, one tap to stop. You can drag the bubble anywhere; it
   keeps its position.
@@ -27,8 +27,8 @@ flowchart LR
     A[Text field gets focus<br/>or keyboard opens] --> B[Bubble appears]
     B -->|tap| C[AudioRecord<br/>16 kHz mono float]
     C --> D[tinyasr session<br/>streaming Zipformer + VAD]
-    D -->|partial| E[Preview above the bubble]
-    D -->|commit| F[Text goes into the field]
+    D -->|partial| E[Provisional words<br/>rewritten in place]
+    D -->|commit| F[Final words<br/>stay in the field]
 ```
 
 | Layer | Component | Notes |
@@ -36,9 +36,10 @@ flowchart LR
 | UI | `DictationService` (accessibility service) | Draws the bubble as an accessibility overlay. No "draw over other apps" permission. |
 | Input | `InputMethod.commitText` | Android 13+ accessibility input method. Types like a keyboard, so it also works in terminals and custom editors. |
 | Input (fallback) | `ACTION_SET_TEXT`, then clipboard paste | For standard fields when no input connection is active. |
+| Live text | `LiveText` | Keeps final words and rewrites only the provisional part that changed, so a growing sentence is mostly appended. |
 | Audio | `AudioRecord`, `VOICE_RECOGNITION` source | Fed to the recognizer in chunks of the model's native size. |
 | Bridge | `jni.c` | Thin JNI layer over the tinyasr C API. Pins the recognizer thread to the big CPU cores. |
-| Engine | [tinyasr](https://github.com/dkaraush/tinyasr) (Rust, vendored) | Streaming Zipformer with end-of-turn detection and Silero VAD. Picks NEON, `dotprod` or `i8mm` kernels at run time. |
+| Engine | [tinyasr](https://github.com/dkaraush/tinyasr) (Rust, vendored) | Streaming Zipformer with end-of-turn detection and Silero VAD. Picks NEON, `dotprod` or `i8mm` kernels at run time. A sentence ends 0.48 s after a pause when the model hears its end, and after 1.6 s of silence in any case. |
 | Model | `en-es-it-pt` TinyASR pack | Recognition runs with language `es`. |
 
 ## Performance
@@ -120,9 +121,10 @@ app/
     java/app/dictado/
       Asr.kt                  Model loading and native calls on one pinned thread
       DictationService.kt     Bubble, recording and text insertion
+      LiveText.kt             Final and provisional text in the field
       MainActivity.kt         Setup screen and test field
     res/xml/accessibility_service.xml
-third_party/tinyasr/          Vendored tinyasr source (Rust), unchanged
+third_party/tinyasr/          Vendored tinyasr source (Rust), one small patch (see UPSTREAM.md)
 ```
 
 ## Configuration
