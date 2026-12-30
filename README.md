@@ -19,6 +19,8 @@ has no network permission, so audio and text never leave the phone.
 - **Punctuation and capitalization** come from the model. You do not need to dictate them.
 - **Minimal.** One bubble, one tap to start, one tap to stop. You can drag the bubble anywhere; it
   keeps its position.
+- **Live waveform.** While you dictate, the bubble shows bars that move with your voice, so you can see
+  that the microphone hears you.
 - **Small and fast.** A 37 MB INT4 model. On a mid-range phone it loads in under a second and runs
   about 13 times faster than real time.
 

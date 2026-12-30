@@ -44,6 +44,8 @@ class DictationService : AccessibilityService() {
     private lateinit var root: LinearLayout
     private lateinit var bubble: FrameLayout
     private lateinit var bubbleBg: GradientDrawable
+    private lateinit var mic: ImageView
+    private lateinit var wave: WaveformView
     private lateinit var pill: TextView
     private lateinit var params: WindowManager.LayoutParams
     private var shown = false
@@ -82,11 +84,13 @@ class DictationService : AccessibilityService() {
     @SuppressLint("ClickableViewAccessibility")
     private fun buildOverlay() {
         bubbleBg = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(IDLE_COLOR) }
+        mic = ImageView(this).apply { setImageResource(R.drawable.ic_mic) }
+        wave = WaveformView(this).apply { alpha = 0f }
         bubble = FrameLayout(this).apply {
             background = bubbleBg
             elevation = dp(6).toFloat()
-            addView(ImageView(context).apply { setImageResource(R.drawable.ic_mic) },
-                FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER))
+            addView(mic, FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER))
+            addView(wave, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         }
         pill = TextView(this).apply {
             setTextColor(Color.WHITE)
@@ -205,12 +209,22 @@ class DictationService : AccessibilityService() {
             State.LOADING, State.FINISHING -> BUSY_COLOR
             State.RECORDING -> REC_COLOR
         })
+        showWave(s == State.RECORDING)
         if (s == State.IDLE) {
             bubble.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
             pill.visibility = View.GONE
             pill.text = ""
             refreshVisibility()
         }
+    }
+
+    /** Cross-fades between the mic icon and the live waveform. */
+    private fun showWave(on: Boolean) {
+        if (on) { wave.level = 0f; wave.active = true }
+        wave.animate().alpha(if (on) 1f else 0f).setDuration(180)
+            .withEndAction { if (!on) wave.active = false }.start()
+        mic.animate().alpha(if (on) 0f else 1f).scaleX(if (on) 0.6f else 1f).scaleY(if (on) 0.6f else 1f)
+            .setDuration(180).start()
     }
 
     private fun showPill(text: String) {
@@ -266,21 +280,21 @@ class DictationService : AccessibilityService() {
         setState(State.RECORDING)
         recording = true
         val s = session
+        val slice = rate * 30 / 1000   // the waveform gets a level every 30 ms, not once per model chunk
         Thread({
             rec.startRecording()
             while (recording) {
                 val buf = FloatArray(chunk)
                 var got = 0
                 while (got < chunk && recording) {
-                    val r = rec.read(buf, got, chunk - got, AudioRecord.READ_BLOCKING)
+                    val r = rec.read(buf, got, minOf(slice, chunk - got), AudioRecord.READ_BLOCKING)
                     if (r <= 0) break
+                    var e = 0f
+                    for (i in got until got + r) e += buf[i] * buf[i]
+                    wave.level = sqrt(e / r)
                     got += r
                 }
                 if (got == 0) break
-                var e = 0f
-                for (i in 0 until got) e += buf[i] * buf[i]
-                val level = sqrt(e / got)
-                main.post { if (state == State.RECORDING) pulse(level) }
                 Asr.thread.execute { handle(Asr.nativePush(s, buf, got)) }
             }
             rec.stop(); rec.release()
@@ -301,11 +315,6 @@ class DictationService : AccessibilityService() {
         val s = session; session = 0
         Asr.thread.execute { Asr.nativeSessionFree(s) }
         setState(State.IDLE)
-    }
-
-    private fun pulse(level: Float) {
-        val sc = 1f + (level * 6f).coerceAtMost(0.35f)
-        bubble.animate().scaleX(sc).scaleY(sc).setDuration(90).start()
     }
 
     /** Called on the tinyasr thread with a JSON array of events. */
