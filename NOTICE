@@ -1,0 +1,9 @@
+Dictado
+Copyright 2026 Dictado contributors
+
+This product includes tinyasr (https://github.com/dkaraush/tinyasr),
+licensed under the Apache License 2.0. Source in third_party/tinyasr.
+
+At build time it downloads TinyASR model files from Hugging Face
+(https://huggingface.co/TelegramMessenger/TinyASR), licensed under the Apache License 2.0,
+and the Silero VAD model (https://github.com/snakers4/silero-vad), licensed under the MIT License.

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="a11y_desc">Muestra una burbuja flotante al escribir. Tócala para dictar en español. El reconocimiento funciona sin conexión, en el móvil.</string>
+</resources>
